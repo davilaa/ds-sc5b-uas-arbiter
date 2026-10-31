@@ -3,6 +3,22 @@
 Versions are dated (`YYYY.MM.DD[.n]`) and apply to the Unraid plugin; the driver carries its own
 `MODULE_VERSION` (shown by `modinfo uas_arb.ko` and in the plugin's status page).
 
+## 2026.10.31 — plugin 2026.10.31
+
+### Default activity limit lowered to 3
+
+The default `ARB_LIMIT` is now **3** (was 4), restoring the pre-v3 default and keeping more
+headroom under heavy parity-check load on the DS-SC5B (5 ASMedia bridges behind cascaded VL822
+hubs on one 10 Gbps bus). `uas_arb.c`'s compiled-in `arb_max` default moves 4 → 3 to match, and
+the settings-page "recommended" marker moves to 3.
+
+### Fixed: a pre-3.1 `ARB_MAX` config silently reverted to the default
+
+v3 (2026.10.18.3) renamed the setting `ARB_MAX` → `ARB_LIMIT`. Existing saved configs still held
+`ARB_MAX=...`, which the new script no longer read, so a chosen limit silently fell back to the
+default (a saved `ARB_MAX="3"` ran as 4). The control script now honors `ARB_MAX` from the user's
+own config when `ARB_LIMIT` is absent there, so upgraded installs keep their chosen limit.
+
 ## 2026.10.19 — driver 3.1 (code-review fixes), plugin 2026.10.19
 
 ### Driver `uas_arb` 3.1

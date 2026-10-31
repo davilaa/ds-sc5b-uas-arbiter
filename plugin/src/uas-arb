@@ -36,7 +36,12 @@ cfg() {
 }
 ENABLED=$(cfg ENABLED); ARB_LIMIT=$(cfg ARB_LIMIT); UPSTREAM_WEIGHT=$(cfg UPSTREAM_WEIGHT)
 ARB_SLICE_MS=$(cfg ARB_SLICE_MS); MAX_SECTORS=$(cfg MAX_SECTORS); MATCH=$(cfg MATCH)
-[[ $ARB_LIMIT =~ ^[1-9]$ ]] || ARB_LIMIT=4
+# migrate the pre-3.1 key name: honor ARB_MAX from the user's own config when ARB_LIMIT isn't set
+# there (before 3.1 the setting was ARB_MAX; a saved ARB_MAX must not silently fall back to default)
+if ! grep -qE "^ARB_LIMIT=" "$CFG" 2>/dev/null && grep -qE "^ARB_MAX=" "$CFG" 2>/dev/null; then
+  ARB_LIMIT=$(grep -E "^ARB_MAX=" "$CFG" | tail -1 | cut -d= -f2- | tr -d '"\r')
+fi
+[[ $ARB_LIMIT =~ ^[1-9]$ ]] || ARB_LIMIT=3
 [[ $UPSTREAM_WEIGHT =~ ^[1-4]$ ]] || UPSTREAM_WEIGHT=2
 [[ $ARB_SLICE_MS =~ ^[0-9]+$ ]] && [ "$ARB_SLICE_MS" -ge 5 ] && [ "$ARB_SLICE_MS" -le 1000 ] || ARB_SLICE_MS=100
 [[ $MAX_SECTORS =~ ^(0|1024|2048|4096)$ ]] || MAX_SECTORS=4096

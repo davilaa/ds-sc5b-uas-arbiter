@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "uas-arb">
 <!ENTITY author    "davilaa">
-<!ENTITY version   "2026.10.19">
+<!ENTITY version   "2026.10.31">
 <!ENTITY repo      "davilaa/ds-sc5b-uas-arbiter">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/&repo;/main">
 <!ENTITY pluginURL "&gitURL;/plugin/&name;.plg">
@@ -16,9 +16,8 @@
 
 <CHANGES>
 ###&version;
-- Driver 3.1: code-review fixes - fairness glitch after a drained turn (could cause 1-command turns for up to 400 ms), clamp arb_slice_ms &lt;= 0, explicit unlocked read of the slot token, dead field removed. No correctness or safety bugs were found in the review. Compile-tested W=1 on 6.12.54-Unraid and 7.0; patch applies to 6.6-7.0. The new module is downloaded and loaded at the NEXT BOOT.
-- Status page shows the driver version
-- Added CHANGELOG.md (full release notes on GitHub)
+- Default activity limit lowered to 3 (was 4).
+- Fixed: a pre-3.1 ARB_MAX config silently reverted to the default; the script now honors ARB_MAX when ARB_LIMIT is absent.
 </CHANGES>
 
 <!-- remove files of a previous version first: the plugin manager skips files that already exist -->
@@ -32,7 +31,7 @@ rm -rf &emhttp;
 <FILE Name="&emhttp;/default.cfg">
 <INLINE>
 ENABLED="yes"
-ARB_LIMIT="4"
+ARB_LIMIT="3"
 UPSTREAM_WEIGHT="2"
 ARB_SLICE_MS="100"
 MAX_SECTORS="4096"
@@ -81,7 +80,12 @@ cfg() {
 }
 ENABLED=$(cfg ENABLED); ARB_LIMIT=$(cfg ARB_LIMIT); UPSTREAM_WEIGHT=$(cfg UPSTREAM_WEIGHT)
 ARB_SLICE_MS=$(cfg ARB_SLICE_MS); MAX_SECTORS=$(cfg MAX_SECTORS); MATCH=$(cfg MATCH)
-[[ $ARB_LIMIT =~ ^[1-9]$ ]] || ARB_LIMIT=4
+# migrate the pre-3.1 key name: honor ARB_MAX from the user's own config when ARB_LIMIT isn't set
+# there (before 3.1 the setting was ARB_MAX; a saved ARB_MAX must not silently fall back to default)
+if ! grep -qE "^ARB_LIMIT=" "$CFG" 2>/dev/null && grep -qE "^ARB_MAX=" "$CFG" 2>/dev/null; then
+  ARB_LIMIT=$(grep -E "^ARB_MAX=" "$CFG" | tail -1 | cut -d= -f2- | tr -d '"\r')
+fi
+[[ $ARB_LIMIT =~ ^[1-9]$ ]] || ARB_LIMIT=3
 [[ $UPSTREAM_WEIGHT =~ ^[1-4]$ ]] || UPSTREAM_WEIGHT=2
 [[ $ARB_SLICE_MS =~ ^[0-9]+$ ]] && [ "$ARB_SLICE_MS" -ge 5 ] && [ "$ARB_SLICE_MS" -le 1000 ] || ARB_SLICE_MS=100
 [[ $MAX_SECTORS =~ ^(0|1024|2048|4096)$ ]] || MAX_SECTORS=4096
@@ -312,11 +316,11 @@ Enable arbiter:
 
 Activity limit (arb_max):
 : <select name="ARB_LIMIT">
-  <?for ($n=1; $n<=6; $n++):?><?=mk_option($cfg['ARB_LIMIT'], "$n", "$n".($n==4?" (recommended for DS-SC5B)":""))?><?endfor;?>
+  <?for ($n=1; $n<=6; $n++):?><?=mk_option($cfg['ARB_LIMIT'], "$n", "$n".($n==3?" (recommended for DS-SC5B)":""))?><?endfor;?>
   </select>
 
 > Total "weight" of drives allowed to have commands in flight at once. Each bay behind the second hub weighs 1, bay 1 weighs the value below.
-> On the DS-SC5B, bay 1 plus 3 busy bays behind the second hub stalls; limit 4 with bay-1 weight 2 never allows that.
+> On the DS-SC5B, bay 1 plus 3 busy bays behind the second hub stalls; the default limit 3 with bay-1 weight 2 never allows that (and stays conservative under heavy parity-check load).
 
 Bay 1 weight (arb_upstream_weight):
 : <select name="UPSTREAM_WEIGHT">

@@ -99,7 +99,7 @@ static void uas_log_cmd_state(struct scsi_cmnd *cmnd, const char *prefix,
 
 MODULE_VERSION("3.1");	/* arbiter version, see CHANGELOG.md */
 
-static int arb_max = 4;
+static int arb_max = 3;
 module_param(arb_max, int, 0644);
 MODULE_PARM_DESC(arb_max, "max total weight of UAS devices with commands in flight at once (0 = unlimited)");
 static int arb_upstream_weight = 2;
@@ -146,7 +146,7 @@ static int arb_waiters_other(struct uas_dev_info *me)
 /*
  * arb_lock held: weight of a device. On the DS-SC5B the bay on the first hub (shallower in the
  * tree) together with 3+ busy bays behind the cascaded hub is the failing combination, so the
- * shallower device weighs arb_upstream_weight and the cascaded ones 1 (limit arb_max = 4).
+ * shallower device weighs arb_upstream_weight and the cascaded ones 1 (default arb_max = 3).
  */
 static int arb_weight(struct uas_dev_info *me)
 {
