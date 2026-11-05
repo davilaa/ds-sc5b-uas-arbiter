@@ -3,6 +3,18 @@
 Versions are dated (`YYYY.MM.DD[.n]`) and apply to the Unraid plugin; the driver carries its own
 `MODULE_VERSION` (shown by `modinfo uas_arb.ko` and in the plugin's status page).
 
+## 2026.11.05 — plugin 2026.11.05
+
+### Disable USB autosuspend on the enclosure hubs + bridges
+
+The plugin's udev rule now also pins `power/control=on` for the VIA VL822 hubs (`2109:0822`,
+`2109:2822`) and the ASMedia bridges (`174c:55aa`), and applies it to already-present devices on
+load. On an idle DS-SC5B a hub autosuspend/wake was triggering a USB protocol error
+(`cmd cmplt err -71` / EPROTO) that dropped the bus and suspended the ZFS pools — this keeps the
+enclosure's USB link fully powered so that path can't fire. Disk spin-down is intentionally left
+untouched. Note: this mitigates the autosuspend-wake trigger; a failing cable/connector (also EPROTO)
+is physical and still needs a reseat/replace.
+
 ## 2026.10.31 — plugin 2026.10.31
 
 ### Default activity limit lowered to 3

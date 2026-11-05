@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "uas-arb">
 <!ENTITY author    "davilaa">
-<!ENTITY version   "2026.10.31">
+<!ENTITY version   "2026.11.05">
 <!ENTITY repo      "davilaa/ds-sc5b-uas-arbiter">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/&repo;/main">
 <!ENTITY pluginURL "&gitURL;/plugin/&name;.plg">
@@ -16,8 +16,7 @@
 
 <CHANGES>
 ###&version;
-- Default activity limit lowered to 3 (was 4).
-- Fixed: a pre-3.1 ARB_MAX config silently reverted to the default; the script now honors ARB_MAX when ARB_LIMIT is absent.
+- Disable USB autosuspend on the DS-SC5B hubs (2109:0822/2822) + bridges (174c:55aa) to stop idle EPROTO (err -71) bus drops; disk spin-down left untouched.
 </CHANGES>
 
 <!-- remove files of a previous version first: the plugin manager skips files that already exist -->
@@ -163,8 +162,25 @@ fetch_module() {
 install_rule() {
   # the rebind must run outside the udev event (unbinding from inside the bind event doesn't work)
   # triggers on "add" (Unraid's udev doesn't deliver "bind" events to rules); rebind-later waits for uas to claim it
-  echo "ACTION==\"add\", SUBSYSTEM==\"usb\", ENV{DEVTYPE}==\"usb_interface\", ATTRS{idVendor}==\"174c\", ATTRS{idProduct}==\"55aa\", RUN+=\"/bin/sh -c '/usr/bin/setsid $SELF rebind-later %k </dev/null >/dev/null 2>&1 &'\"" > $RULE
+  {
+    echo "ACTION==\"add\", SUBSYSTEM==\"usb\", ENV{DEVTYPE}==\"usb_interface\", ATTRS{idVendor}==\"174c\", ATTRS{idProduct}==\"55aa\", RUN+=\"/bin/sh -c '/usr/bin/setsid $SELF rebind-later %k </dev/null >/dev/null 2>&1 &'\""
+    # Keep the DS-SC5B hubs (VIA VL822 2109:0822/2822) and bridges (174c:55aa) fully powered: no USB
+    # autosuspend. A hub autosuspend/wake on the idle enclosure triggers a USB protocol error
+    # (cmd cmplt err -71 / EPROTO) that drops the bus and suspends the pools. (Disk spin-down is left alone.)
+    echo "ACTION==\"add\", SUBSYSTEM==\"usb\", ATTR{idVendor}==\"2109\", ATTR{idProduct}==\"0822\", TEST==\"power/control\", ATTR{power/control}=\"on\""
+    echo "ACTION==\"add\", SUBSYSTEM==\"usb\", ATTR{idVendor}==\"2109\", ATTR{idProduct}==\"2822\", TEST==\"power/control\", ATTR{power/control}=\"on\""
+    echo "ACTION==\"add\", SUBSYSTEM==\"usb\", ATTR{idVendor}==\"174c\", ATTR{idProduct}==\"55aa\", TEST==\"power/control\", ATTR{power/control}=\"on\""
+  } > $RULE
   udevadm control --reload
+  # apply the power setting to devices that are already present (their udev "add" fired before this rule
+  # existed); a direct write avoids re-triggering the rebind rule above
+  local d
+  for d in /sys/bus/usb/devices/*; do
+    [ -f "$d/idVendor" ] || continue
+    case "$(cat "$d/idVendor" 2>/dev/null):$(cat "$d/idProduct" 2>/dev/null)" in
+      2109:0822|2109:2822|174c:55aa) [ -w "$d/power/control" ] && echo on > "$d/power/control" 2>/dev/null ;;
+    esac
+  done
 }
 
 rebind() { # [iface]
