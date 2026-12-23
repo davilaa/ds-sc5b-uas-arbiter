@@ -35,7 +35,7 @@ cfg() {
   echo "$v"
 }
 ENABLED=$(cfg ENABLED); ARB_LIMIT=$(cfg ARB_LIMIT); UPSTREAM_WEIGHT=$(cfg UPSTREAM_WEIGHT)
-ARB_SLICE_MS=$(cfg ARB_SLICE_MS); MAX_SECTORS=$(cfg MAX_SECTORS); MATCH=$(cfg MATCH)
+ARB_SLICE_MS=$(cfg ARB_SLICE_MS); MAX_SECTORS=$(cfg MAX_SECTORS); MATCH=$(cfg MATCH); WRITE_RESEND=$(cfg WRITE_RESEND)
 # migrate the pre-3.1 key name: honor ARB_MAX from the user's own config when ARB_LIMIT isn't set
 # there (before 3.1 the setting was ARB_MAX; a saved ARB_MAX must not silently fall back to default)
 if ! grep -qE "^ARB_LIMIT=" "$CFG" 2>/dev/null && grep -qE "^ARB_MAX=" "$CFG" 2>/dev/null; then
@@ -45,6 +45,7 @@ fi
 [[ $UPSTREAM_WEIGHT =~ ^[1-4]$ ]] || UPSTREAM_WEIGHT=2
 [[ $ARB_SLICE_MS =~ ^[0-9]+$ ]] && [ "$ARB_SLICE_MS" -ge 5 ] && [ "$ARB_SLICE_MS" -le 1000 ] || ARB_SLICE_MS=100
 [[ $MAX_SECTORS =~ ^(0|1024|2048|4096)$ ]] || MAX_SECTORS=4096
+[[ $WRITE_RESEND =~ ^([0-9]|10)$ ]] || WRITE_RESEND=0
 [ "$MATCH" = all ] || MATCH=dssc5b
 
 loaded() { [ -d $PARAMS ]; }
@@ -79,6 +80,7 @@ slow_bridges() { # print managed bridges that are not on a SuperSpeed (>=5000) l
 # if the release has a newer build for this kernel, replace the cached copy (quietly skipped when offline)
 refresh_module() {
   [ -f "$MOD" ] || return 0
+  if [ -f "$MODDIR/keep" ]; then log "keeping the local uas_arb build for $KR (remove $MODDIR/keep to go back to the released one)"; return 0; fi
   local base="https://github.com/$REPO/releases/download/modules/uas_arb-$KR.ko" remote
   remote=$(curl -fsSL --connect-timeout 5 --max-time 15 "$base.sha256" 2>/dev/null | cut -d' ' -f1)
   [[ $remote =~ ^[0-9a-f]{64}$ ]] || return 0
@@ -93,7 +95,7 @@ mod_params() {
   local have=$(modinfo -p "$1" 2>/dev/null | cut -d: -f1) p out=""
   local max=$ARB_LIMIT
   if ! grep -qx arb_upstream_weight <<<"$have"; then max=3; fi      # v2 build: 'any 3 devices'
-  for p in "arb_max=$max" "arb_slice_ms=$ARB_SLICE_MS" "arb_upstream_weight=$UPSTREAM_WEIGHT" "arb_max_sectors=$MAX_SECTORS"; do
+  for p in "arb_max=$max" "arb_slice_ms=$ARB_SLICE_MS" "arb_upstream_weight=$UPSTREAM_WEIGHT" "arb_max_sectors=$MAX_SECTORS" "arb_resend=$WRITE_RESEND"; do
     grep -qx "${p%%=*}" <<<"$have" && out="$out $p"
   done
   echo $out
@@ -191,7 +193,10 @@ apply() {
     if [ -w $PARAMS/arb_upstream_weight ]; then echo "$UPSTREAM_WEIGHT" > $PARAMS/arb_upstream_weight; else max=3; fi
     if [ "$ENABLED" = yes ]; then echo "$max" > $PARAMS/arb_max; else echo 0 > $PARAMS/arb_max; fi
     echo "$ARB_SLICE_MS" > $PARAMS/arb_slice_ms
-    log "applied: enabled=$ENABLED arb_max=$(cat $PARAMS/arb_max) upstream_weight=$(cat $PARAMS/arb_upstream_weight 2>/dev/null || echo n/a) arb_slice_ms=$(cat $PARAMS/arb_slice_ms) (max command size takes effect at next boot)"
+    if [ -w $PARAMS/arb_resend ]; then   # driver 3.2+
+      if [ "$ENABLED" = yes ]; then echo "$WRITE_RESEND" > $PARAMS/arb_resend; else echo 0 > $PARAMS/arb_resend; fi
+    fi
+    log "applied: enabled=$ENABLED arb_max=$(cat $PARAMS/arb_max) upstream_weight=$(cat $PARAMS/arb_upstream_weight 2>/dev/null || echo n/a) arb_slice_ms=$(cat $PARAMS/arb_slice_ms) arb_resend=$(cat $PARAMS/arb_resend 2>/dev/null || echo n/a) (max command size takes effect at next boot)"
     [ "$ENABLED" = yes ] && ! names_recorded && rebind
   elif [ "$ENABLED" = yes ]; then
     start
@@ -201,6 +206,7 @@ apply() {
 stop() {
   loaded || { rm -f $RULE; udevadm control --reload; return 0; }
   echo 0 > $PARAMS/arb_max
+  [ -w $PARAMS/arb_resend ] && echo 0 > $PARAMS/arb_resend
   rm -f $RULE; udevadm control --reload
   if names_recorded; then
     log "arbiter set to off; drives stay on uas_arb until the next boot (moving them now would rename the array disks)"
@@ -216,9 +222,10 @@ stop() {
 
 status() {
   echo "kernel: $KR"
-  echo "settings: enabled=$ENABLED limit=$ARB_LIMIT upstream_weight=$UPSTREAM_WEIGHT slice=${ARB_SLICE_MS}ms max_sectors=$MAX_SECTORS match=$MATCH"
+  echo "settings: enabled=$ENABLED limit=$ARB_LIMIT upstream_weight=$UPSTREAM_WEIGHT slice=${ARB_SLICE_MS}ms max_sectors=$MAX_SECTORS write_resend=$WRITE_RESEND match=$MATCH"
   if loaded; then
     echo "module: loaded, driver $(cat /sys/module/uas_arb/version 2>/dev/null || echo 3.0) (arb_max=$(cat $PARAMS/arb_max) upstream_weight=$(cat $PARAMS/arb_upstream_weight 2>/dev/null || echo 'n/a (v2 build)') slice=$(cat $PARAMS/arb_slice_ms)ms max_sectors=$(cat $PARAMS/arb_max_sectors 2>/dev/null || echo n/a) grants=$(cat $PARAMS/arb_grants) denies=$(cat $PARAMS/arb_denies) kicks=$(cat $PARAMS/arb_kicks 2>/dev/null))"
+    [ -r $PARAMS/arb_resend ] && echo "write resend: limit=$(cat $PARAMS/arb_resend) (0 = off) resent=$(cat $PARAMS/arb_resends) accepted without another resend=$(cat $PARAMS/arb_resend_giveups)"
   elif [ -f "$MOD" ]; then echo "module: cached for $KR, not loaded"
   else echo "module: none for $KR"; fi
   local i dev drv blk

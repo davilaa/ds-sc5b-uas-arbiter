@@ -62,6 +62,15 @@ Max command size:
 
 > Takes effect at the next boot.
 
+Resend writes after a USB link error (arb_resend):
+: <select name="WRITE_RESEND">
+  <?=mk_option($cfg['WRITE_RESEND'], "0", "Off")?>
+  <?=mk_option($cfg['WRITE_RESEND'], "3", "Up to 3 times")?>
+  <?=mk_option($cfg['WRITE_RESEND'], "10", "Up to 10 times (recommended if used)")?>
+  </select>
+
+> If the USB controller counts a link error while a write is on its way, send that write again before reporting it as done. Takes effect immediately. Needs driver 3.2.
+
 Which bridges to manage:
 : <select name="MATCH">
   <?=mk_option($cfg['MATCH'], "dssc5b", "ASM235CM behind a VIA VL822 hub (DS-SC5B)")?>

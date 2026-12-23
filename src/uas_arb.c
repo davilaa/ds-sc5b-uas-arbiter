@@ -11,11 +11,15 @@
  * commands in flight at once (module params arb_max, arb_upstream_weight, arb_slice_ms), with
  * weighted FIFO turn-taking and immediate wake-up of waiting devices. Workaround for the Sabrent DS-SC5B (2x VIA VL822 +
  * 5x ASMedia ASM235CM), whose hub cascade loses UAS data-ready notifications when 4+ bays are busy.
+ * Also (3.2, off by default): resends writes that were in flight while the USB link had an error,
+ * see "write resend" below (module param arb_resend).
  * Built as module "uas_arb" / usb driver "uas_arb" so it can run beside a built-in uas.
  * See https://github.com/davilaa/ds-sc5b-uas-arbiter
  */
 
 #include <linux/blkdev.h>
+#include <linux/io.h>
+#include <linux/string.h>
 #include <linux/slab.h>
 #include <linux/types.h>
 #include <linux/module.h>
@@ -62,6 +66,7 @@ struct uas_dev_info {
 	unsigned long arb_turn_start, arb_last_release, arb_last_want;
 	u64 arb_seq;	/* FIFO position while waiting, 0 = not waiting */
 	int arb_weight_held;	/* weight charged while holding a slot */
+	void __iomem *arb_portli;	/* link error counter of our root port, NULL = not available */
 };
 
 enum {
@@ -86,6 +91,8 @@ struct uas_cmd_info {
 	struct urb *cmd_urb;
 	struct urb *data_in_urb;
 	struct urb *data_out_urb;
+	u16 arb_li;		/* link error count when this write was issued */
+	bool arb_li_valid;	/* arb_li was read: check it again at completion */
 };
 
 /* I hate forward declarations, but I actually have a loop */
@@ -97,7 +104,7 @@ static void uas_free_streams(struct uas_dev_info *devinfo);
 static void uas_log_cmd_state(struct scsi_cmnd *cmnd, const char *prefix,
 				int status);
 
-MODULE_VERSION("3.1");	/* arbiter version, see CHANGELOG.md */
+MODULE_VERSION("3.2");	/* arbiter version, see CHANGELOG.md */
 
 static int arb_max = 3;
 module_param(arb_max, int, 0644);
@@ -302,6 +309,141 @@ static void arb_maybe_release(struct uas_dev_info *devinfo)
 	spin_unlock_irqrestore(&arb_lock, flags);
 }
 
+/*
+ * Write resend. When the USB link to the enclosure has a bit error in the middle of a write, the
+ * tail of that 1 KB packet can reach the disk as garbage while the write still reports success (seen
+ * on the DS-SC5B behind an AMD xHCI; found by comparing data and parity). The host controller counts
+ * those link errors per root port (xHCI PORTLI, "Link Error Count"). So: note the count when a write
+ * is issued and compare it when the write finishes. If it moved, don't report the write as done but
+ * hand it back to the SCSI layer as DID_IMM_RETRY, which issues the same command with the same data
+ * again. The layers above see one write that took a little longer.
+ *
+ * The number of resends of one write lives in scsi_cmnd.host_scribble: the SCSI layer clears that for
+ * a new request but keeps it when a command is requeued (scsi_cmd_priv() is cleared on every issue).
+ */
+static int arb_resend;
+module_param(arb_resend, int, 0644);
+MODULE_PARM_DESC(arb_resend, "resend a write when the USB link had an error while it was in flight, at most this many times per write (0 = off)");
+static unsigned int arb_resend_test;
+module_param(arb_resend_test, uint, 0644);
+MODULE_PARM_DESC(arb_resend_test, "testing only: added to the link error count, so changing it simulates a link error");
+static unsigned long arb_resends, arb_resend_giveups;	/* protected by arb_lock */
+module_param(arb_resends, ulong, 0444);
+MODULE_PARM_DESC(arb_resends, "writes sent again because of a link error");
+module_param(arb_resend_giveups, ulong, 0444);
+MODULE_PARM_DESC(arb_resend_giveups, "writes that overlapped a link error but were accepted without another resend");
+static u16 arb_li_logged;	/* protected by arb_lock */
+
+/* probe time: address of the link error counter of the root port that @udev hangs off, or NULL */
+static void __iomem *arb_find_portli(struct usb_device *udev)
+{
+	struct usb_hcd *hcd = bus_to_hcd(udev->bus);
+	struct usb_hcd *phcd = hcd->primary_hcd ? hcd->primary_hcd : hcd;	/* owns the registers */
+	u32 cap, off;
+	int port;
+
+	if (udev->speed < USB_SPEED_SUPER || !phcd->regs || !HCD_HW_ACCESSIBLE(hcd) ||
+	    !hcd->driver->find_raw_port_number || strcmp(hcd->driver->description, "xhci-hcd"))
+		return NULL;
+	while (udev->parent && udev->parent->parent)
+		udev = udev->parent;
+	if (!udev->parent)
+		return NULL;
+	port = hcd->driver->find_raw_port_number(hcd, udev->portnum);
+
+	cap = readl(phcd->regs);				/* CAPLENGTH */
+	if (cap == U32_MAX || port < 1 || port > readl(phcd->regs + 4) >> 24)	/* MaxPorts */
+		return NULL;
+	off = (cap & 0xff) + 0x400 + 0x10 * (port - 1) + 8;	/* PORTLI of that port */
+	if (off + 4 > phcd->rsrc_len)
+		return NULL;
+	return phcd->regs + off;
+}
+
+static bool arb_read_li(struct uas_dev_info *devinfo, u16 *li)
+{
+	u32 v;
+
+	if (!devinfo->arb_portli || !HCD_HW_ACCESSIBLE(bus_to_hcd(devinfo->udev->bus)))
+		return false;
+	v = readl(devinfo->arb_portli);
+	if (v == U32_MAX)	/* controller is gone */
+		return false;
+	if ((v & 0xffff) == 0xffff)
+		pr_warn_once("uas_arb: the link error count is at its maximum (65535), write resend may not see new errors\n");
+	*li = v + READ_ONCE(arb_resend_test);
+	return true;
+}
+
+/* an ordinary data write from the block layer; never a passthrough or error handler command */
+static bool arb_is_data_write(struct scsi_cmnd *cmnd)
+{
+	struct request *rq = scsi_cmd_to_rq(cmnd);
+
+	if (cmnd->submitter != SUBMITTED_BY_BLOCK_LAYER ||
+	    blk_rq_is_passthrough(rq) || req_op(rq) != REQ_OP_WRITE)
+		return false;
+	switch (cmnd->cmnd[0]) {
+	case WRITE_6:
+	case WRITE_10:
+	case WRITE_12:
+	case WRITE_16:
+		return true;
+	}
+	return false;
+}
+
+/*
+ * devinfo->lock held, @cmnd is finished and about to be reported. True if it has to be sent again.
+ * Must never turn a good write into a failed one: the SCSI layer reports a retry as an I/O error when
+ * the disk isn't running or when the command is older than (allowed + 1) timeouts, so accept the
+ * write as it is well before that.
+ */
+static bool arb_must_resend(struct uas_dev_info *devinfo, struct scsi_cmnd *cmnd)
+{
+	struct uas_cmd_info *cmdinfo = scsi_cmd_priv(cmnd);
+	unsigned long tries = (unsigned long)cmnd->host_scribble;
+	int max = READ_ONCE(arb_resend);
+	bool resend, log;
+	u16 li;
+
+	/* errors (result != 0) have their own retry path */
+	if (!cmdinfo->arb_li_valid || max <= 0 || cmnd->result ||
+	    devinfo->resetting || devinfo->shutdown)
+		return false;
+	/* timed out already: the error handler owns it and scsi_done() will be a no-op */
+	if (test_bit(SCMD_STATE_COMPLETE, &cmnd->state))
+		return false;
+	if (!arb_read_li(devinfo, &li) || li == cmdinfo->arb_li)
+		return false;
+
+	resend = tries < max && cmnd->device->sdev_state == SDEV_RUNNING &&
+		 (cmnd->allowed < 0 ||	/* SCSI_CMD_RETRIES_NO_LIMIT */
+		  time_before(jiffies, cmnd->jiffies_at_alloc +
+				       cmnd->allowed * scsi_cmd_to_rq(cmnd)->timeout));
+
+	spin_lock(&arb_lock);	/* irqs are off already */
+	if (resend)
+		arb_resends++;
+	else
+		arb_resend_giveups++;
+	log = li != arb_li_logged;	/* one line per link error, not one per write */
+	arb_li_logged = li;
+	spin_unlock(&arb_lock);
+
+	if (!resend)
+		dev_warn_ratelimited(&cmnd->device->sdev_gendev,
+			"USB link error during a write (count %u -> %u), accepted after %lu resends\n",
+			cmdinfo->arb_li, li, tries);
+	else if (log)
+		dev_info_ratelimited(&cmnd->device->sdev_gendev,
+			"USB link error during a write (count %u -> %u), sending it again\n",
+			cmdinfo->arb_li, li);
+	if (resend)
+		cmnd->host_scribble = (unsigned char *)(tries + 1);
+	return resend;
+}
+
 static void arb_unlist(struct uas_dev_info *devinfo)
 {
 	unsigned long flags;
@@ -490,6 +632,8 @@ static int uas_try_complete(struct scsi_cmnd *cmnd, const char *caller)
 	devinfo->cmnd[cmdinfo->uas_tag - 1] = NULL;
 	arb_maybe_release(devinfo);
 	uas_free_unsubmitted_urbs(cmnd);
+	if (arb_must_resend(devinfo, cmnd))
+		set_host_byte(cmnd, DID_IMM_RETRY);
 	scsi_done(cmnd);
 	return 0;
 }
@@ -934,6 +1078,9 @@ static int uas_queuecommand_lck(struct scsi_cmnd *cmnd)
 	if (!devinfo->use_streams)
 		cmdinfo->state &= ~(SUBMIT_DATA_IN_URB | SUBMIT_DATA_OUT_URB);
 
+	if (READ_ONCE(arb_resend) > 0 && arb_is_data_write(cmnd))
+		cmdinfo->arb_li_valid = arb_read_li(devinfo, &cmdinfo->arb_li);
+
 	err = uas_submit_urbs(cmnd, devinfo);
 	/*
 	 * in case of fatal errors the SCSI layer is peculiar
@@ -1284,6 +1431,10 @@ static int uas_probe(struct usb_interface *intf, const struct usb_device_id *id)
 	devinfo->arb_token = false;
 	devinfo->arb_seq = 0;
 	devinfo->arb_weight_held = 0;
+	devinfo->arb_portli = arb_find_portli(udev);
+	dev_info(&intf->dev, "arbiter: link error counter %s, write resend %s\n",
+		 devinfo->arb_portli ? "found" : "not available",
+		 !devinfo->arb_portli ? "cannot work here" : arb_resend > 0 ? "on" : "off");
 	INIT_WORK(&devinfo->work, uas_do_work);
 	INIT_WORK(&devinfo->scan_work, uas_scan_work);
 

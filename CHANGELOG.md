@@ -3,6 +3,23 @@
 Versions are dated (`YYYY.MM.DD[.n]`) and apply to the Unraid plugin; the driver carries its own
 `MODULE_VERSION` (shown by `modinfo uas_arb.ko` and in the plugin's status page).
 
+## Unreleased — driver 3.2
+
+### Optional: resend writes that were in flight during a USB link error
+
+New driver parameter `arb_resend` (plugin setting "Resend writes after a USB link error"), **off by default**.
+When the USB controller's link error count moves while a write is in flight, the write is sent again before
+it is reported as done. See "Write resend" in the README for what it does and does not catch.
+New read-only counters `arb_resends` and `arb_resend_giveups`; the driver logs at startup whether it found
+the link error counter.
+
+With the setting off, commands are handled exactly as in 3.1.
+
+### Fixed: compiled-in `arb_max` default
+
+`patches/uas-arbiter.patch` still had 4; it is now 3 as announced for 2026.10.31. No effect with the plugin,
+which always passes its own setting.
+
 ## 2026.11.05 — plugin 2026.11.05
 
 ### Disable USB autosuspend on the enclosure hubs + bridges
