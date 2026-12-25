@@ -164,7 +164,7 @@ Module parameters (all writable at runtime under `/sys/module/uas_arb/parameters
 
 ### Write resend (optional)
 
-On one DS-SC5B behind an AMD USB controller, comparing data with parity turned up a few disk blocks that were damaged although the write had been reported as successful. Every damaged run sat inside a single 1,024-byte USB packet and ran to the end of it, and 19 of 20 had been written within seconds of the USB controller counting a link error (xHCI `PORTLI`).
+On one DS-SC5B behind an AMD USB controller, comparing copied files with their originals and data with parity turned up 31 disk blocks that were damaged although the write had been reported as successful. Every damaged run sat inside a single 1,024-byte USB packet and ran to the end of it. For 24 of them the write time is known, and 23 of those had been written within a minute of the USB controller counting a link error (xHCI `PORTLI`).
 
 With `arb_resend` set, the driver notes that link error count when a write is issued and compares it when the write finishes. If it moved, the write is handed back to the SCSI layer and sent again with the same data before anything above it is told that it is done.
 
@@ -175,6 +175,7 @@ Limitations and notes:
 * After `arb_resend` tries, or when the command gets close to the SCSI layer's own time limit, the write is accepted as it is and counted in `arb_resend_giveups`. A resend never turns a good write into a failed one while the disk stays connected.
 * Each resend adds 1 to the disk's `ioerr_cnt` in sysfs, because the SCSI layer counts it as a retried command.
 * It needs an xHCI controller and a USB 3 connection. The driver logs whether it found the counter when it takes over a disk.
+* Results so far, one machine, first two days: 935 link errors counted, 222 writes sent again, none reached the limit. Files written around the logged errors (3 GB) all matched parity. A full parity check over data written with it switched on has not been done yet.
 
 ## Results
 

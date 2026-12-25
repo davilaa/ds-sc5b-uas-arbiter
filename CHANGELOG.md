@@ -3,7 +3,7 @@
 Versions are dated (`YYYY.MM.DD[.n]`) and apply to the Unraid plugin; the driver carries its own
 `MODULE_VERSION` (shown by `modinfo uas_arb.ko` and in the plugin's status page).
 
-## Unreleased — driver 3.2
+## 2026.12.25 — driver 3.2 (optional write resend), plugin 2026.12.25
 
 ### Optional: resend writes that were in flight during a USB link error
 
@@ -14,6 +14,15 @@ New read-only counters `arb_resends` and `arb_resend_giveups`; the driver logs a
 the link error counter.
 
 With the setting off, commands are handled exactly as in 3.1.
+
+Tested with an emulated disk that damages writes (20 cases, on Unraid's 6.12.54 kernel and on a kernel with
+memory and lock checking), and in use on one DS-SC5B since 2026-12-23: 935 link errors counted, 222 writes
+sent again, none reached the limit. A full parity check over data written with it switched on is still to come.
+
+### Plugin: `keep` marker for a local module build
+
+An empty file named `keep` next to the cached module (`/boot/config/plugins/uas-arb/modules/<kernel>/keep`)
+stops the plugin from replacing it with the released build at boot.
 
 ### Fixed: compiled-in `arb_max` default
 
