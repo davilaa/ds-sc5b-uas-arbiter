@@ -79,6 +79,7 @@ Supported Unraid versions: see [`configs/unraid-versions.txt`](configs/unraid-ve
 ```
 insmod uas_arb.ko arb_max=3 arb_slice_ms=100 && bash rebind.sh
 ```
+The module in `prebuilt/` is the older v2 build without bay weights: keep its limit at 3.
 
 **Disable:** `echo 0 > /sys/module/uas_arb/parameters/arb_max` (live), or remove the `go` lines and reboot.
 
@@ -153,7 +154,7 @@ Module parameters (all writable at runtime under `/sys/module/uas_arb/parameters
 
 | Parameter | Default | Meaning |
 |---|---|---|
-| `arb_max` | 3 | max total weight of devices with commands in flight; **0 = arbiter off** (plain uas behaviour) |
+| `arb_max` | 4 | max total weight of devices with commands in flight; **0 = arbiter off** (plain uas behaviour) |
 | `arb_upstream_weight` | 2 | weight of a device that sits higher in the hub tree than the other managed devices (DS-SC5B bay 1); others weigh 1 |
 | `arb_max_sectors` | 0 | max 512-byte sectors per command, applied at probe (0 = SCSI default 1024 = 512 KB; the plugin uses 4096 = 2 MB) |
 | `arb_slice_ms` | 20 | turn length when others are waiting; **100 recommended** for Unraid parity checks (plugin default) |
@@ -244,8 +245,8 @@ More detail, raw numbers and the firmware notes are in [docs/investigation.md](d
 ## Limitations and notes
 
 * **Heavy writes are not yet stress-tested.** Light concurrent writes (containers running during the parity check) were error-free. Rebuilds and parity *syncs* write heavily.
-* The arbiter is **global**: it counts every device bound to `uas_arb`. Only bind the DS-SC5B bridges to it, as `rebind.sh` does. Binding other UAS disks would make them share the 3 slots.
-* With all 5 bays busy, each bay gets about 3/5 of the time. Fewer than 4 busy bays never wait.
+* The arbiter is **global**: it counts every device bound to `uas_arb`. Only bind the DS-SC5B bridges to it, as `rebind.sh` does. Binding other UAS disks would make them share the same slots.
+* With all 5 bays busy, the bays take turns. Up to 3 busy bays never wait.
 * **Disk spin-down works** with the plugin: Unraid spins idle DS-SC5B disks down normally (verified by the ~17 s spin-up delay on the next read), and a parity check carries on through a manual spin-down of all disks. The bay light goes dark while a disk is spun down.
 * Tested only with the DS-SC5B (`2109:0822` + `174c:55aa`) behind an AMD xHCI. Other cascaded-hub enclosures may have the same problem, but the right `arb_max` may differ.
 

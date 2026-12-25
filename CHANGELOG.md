@@ -3,6 +3,14 @@
 Versions are dated (`YYYY.MM.DD[.n]`) and apply to the Unraid plugin; the driver carries its own
 `MODULE_VERSION` (shown by `modinfo uas_arb.ko` and in the plugin's status page).
 
+## 2026.12.25.1 — default activity limit 4, plugin 2026.12.25.1
+
+The default `ARB_LIMIT` / `arb_max` is now **4** (was 3). With bay 1 weighing 2 that allows all four bays behind
+the second hub at once, or bay 1 plus two others, and still never the combination that stalls (bay 1 plus three
+others). A 42-hour disk rebuild and a 20-minute read test of all five bays ran at 4 without a USB reset.
+
+A limit you have saved in the settings stays as it is.
+
 ## 2026.12.25 — driver 3.2 (write resend), plugin 2026.12.25
 
 ### Resend writes that were in flight during a USB link error

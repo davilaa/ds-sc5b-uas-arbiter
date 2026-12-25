@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "uas-arb">
 <!ENTITY author    "davilaa">
-<!ENTITY version   "2026.12.25">
+<!ENTITY version   "2026.12.25.1">
 <!ENTITY repo      "davilaa/ds-sc5b-uas-arbiter">
 <!ENTITY gitURL    "https://raw.githubusercontent.com/&repo;/main">
 <!ENTITY pluginURL "&gitURL;/plugin/&name;.plg">
@@ -16,9 +16,8 @@
 
 <CHANGES>
 ###&version;
+- Default activity limit is now 4 (was 3). A limit saved in the settings stays as it is.
 - Driver 3.2: when the USB controller counts a link error while a write is on its way, the write is sent again (on by default, can be switched off in the settings).
-- Status shows how many writes were sent again.
-- A file named keep next to the cached module stops the plugin from replacing a local module build.
 </CHANGES>
 
 <!-- remove files of a previous version first: the plugin manager skips files that already exist -->
@@ -32,7 +31,7 @@ rm -rf &emhttp;
 <FILE Name="&emhttp;/default.cfg">
 <INLINE>
 ENABLED="yes"
-ARB_LIMIT="3"
+ARB_LIMIT="4"
 UPSTREAM_WEIGHT="2"
 ARB_SLICE_MS="100"
 MAX_SECTORS="4096"
@@ -87,7 +86,7 @@ ARB_SLICE_MS=$(cfg ARB_SLICE_MS); MAX_SECTORS=$(cfg MAX_SECTORS); MATCH=$(cfg MA
 if ! grep -qE "^ARB_LIMIT=" "$CFG" 2>/dev/null && grep -qE "^ARB_MAX=" "$CFG" 2>/dev/null; then
   ARB_LIMIT=$(grep -E "^ARB_MAX=" "$CFG" | tail -1 | cut -d= -f2- | tr -d '"\r')
 fi
-[[ $ARB_LIMIT =~ ^[1-9]$ ]] || ARB_LIMIT=3
+[[ $ARB_LIMIT =~ ^[1-9]$ ]] || ARB_LIMIT=4
 [[ $UPSTREAM_WEIGHT =~ ^[1-4]$ ]] || UPSTREAM_WEIGHT=2
 [[ $ARB_SLICE_MS =~ ^[0-9]+$ ]] && [ "$ARB_SLICE_MS" -ge 5 ] && [ "$ARB_SLICE_MS" -le 1000 ] || ARB_SLICE_MS=100
 [[ $MAX_SECTORS =~ ^(0|1024|2048|4096)$ ]] || MAX_SECTORS=4096
@@ -342,11 +341,11 @@ Enable arbiter:
 
 Activity limit (arb_max):
 : <select name="ARB_LIMIT">
-  <?for ($n=1; $n<=6; $n++):?><?=mk_option($cfg['ARB_LIMIT'], "$n", "$n".($n==3?" (recommended for DS-SC5B)":""))?><?endfor;?>
+  <?for ($n=1; $n<=6; $n++):?><?=mk_option($cfg['ARB_LIMIT'], "$n", "$n".($n==4?" (recommended for DS-SC5B)":""))?><?endfor;?>
   </select>
 
 > Total "weight" of drives allowed to have commands in flight at once. Each bay behind the second hub weighs 1, bay 1 weighs the value below.
-> On the DS-SC5B, bay 1 plus 3 busy bays behind the second hub stalls; the default limit 3 with bay-1 weight 2 never allows that (and stays conservative under heavy parity-check load).
+> On the DS-SC5B, bay 1 plus 3 busy bays behind the second hub stalls; the default limit 4 with bay-1 weight 2 never allows that.
 
 Bay 1 weight (arb_upstream_weight):
 : <select name="UPSTREAM_WEIGHT">
