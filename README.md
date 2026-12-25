@@ -157,25 +157,26 @@ Module parameters (all writable at runtime under `/sys/module/uas_arb/parameters
 | `arb_upstream_weight` | 2 | weight of a device that sits higher in the hub tree than the other managed devices (DS-SC5B bay 1); others weigh 1 |
 | `arb_max_sectors` | 0 | max 512-byte sectors per command, applied at probe (0 = SCSI default 1024 = 512 KB; the plugin uses 4096 = 2 MB) |
 | `arb_slice_ms` | 20 | turn length when others are waiting; **100 recommended** for Unraid parity checks (plugin default) |
-| `arb_resend` | 0 (off) | resend a write when the USB link had an error while it was in flight, at most this many times per write, see [below](#write-resend-optional) |
+| `arb_resend` | 10 | resend a write when the USB link had an error while it was in flight, at most this many times per write; **0 = off**, see [below](#write-resend) |
 | `arb_grants`, `arb_denies`, `arb_kicks` | — | read-only counters |
 | `arb_resends`, `arb_resend_giveups` | — | read-only: writes sent again; writes that overlapped a link error but were accepted without another resend |
 | `arb_resend_test` | 0 | testing only: added to the error count, so changing it simulates a link error |
 
-### Write resend (optional)
+### Write resend
 
 On one DS-SC5B behind an AMD USB controller, comparing copied files with their originals and data with parity turned up 31 disk blocks that were damaged although the write had been reported as successful. Every damaged run sat inside a single 1,024-byte USB packet and ran to the end of it. For 24 of them the write time is known, and 23 of those had been written within a minute of the USB controller counting a link error (xHCI `PORTLI`).
 
-With `arb_resend` set, the driver notes that link error count when a write is issued and compares it when the write finishes. If it moved, the write is handed back to the SCSI layer and sent again with the same data before anything above it is told that it is done.
+The driver notes that link error count when a write is issued and compares it when the write finishes. If it moved, the write is handed back to the SCSI layer and sent again with the same data before anything above it is told that it is done.
 
 Limitations and notes:
 
-* It is off by default and can be switched while the array is running.
+* It is on by default since driver 3.2. The setting can be changed while the array is running; 0 switches it off.
 * It only sees errors that the USB controller counts on its own port. Damage without a counted error is not caught, and neither are errors on reads.
 * After `arb_resend` tries, or when the command gets close to the SCSI layer's own time limit, the write is accepted as it is and counted in `arb_resend_giveups`. A resend never turns a good write into a failed one while the disk stays connected.
 * Each resend adds 1 to the disk's `ioerr_cnt` in sysfs, because the SCSI layer counts it as a retried command.
 * It needs an xHCI controller and a USB 3 connection. The driver logs whether it found the counter when it takes over a disk.
-* Results so far, one machine, first two days: 935 link errors counted, 222 writes sent again, none reached the limit. Files written around the logged errors (3 GB) all matched parity. A full parity check over data written with it switched on has not been done yet.
+* Results on one machine, first two days: 935 link errors counted, 222 writes sent again, none reached the limit. 3 GB of files written around the logged errors all matched parity.
+* Parity check done: a full 27.3 TB check finished on 2026-12-25, with write resend switched on for the last 77% of it. It found 16 damaged blocks. All 7 damaged files among them had been written before write resend was switched on.
 
 ## Results
 
@@ -255,6 +256,7 @@ More detail, raw numbers and the firmware notes are in [docs/investigation.md](d
 * [x] Unraid parity check (non-correcting and correcting) under load: 0 aborts, 0 resets from the arbiter
 * [x] Code review of the arbiter and all its hooks (lock order, lifetimes, slot accounting, every release path): no correctness or safety bugs; four minor items fixed in driver 3.1, see [CHANGELOG.md](CHANGELOG.md)
 * [x] **Full 27.3 TB parity check to completion** (Unraid 7.2.2, finished 2026-10-22): **0 sync errors, 0 disk errors**. 54 h of running time (Unraid's average: 143.7 MB/s), 2 d 20 h elapsed including 6 manual pauses. Ran with the array in daily use (Frigate recording 24/7, Plex, backups), `md_sync_limit` 5-15, `md_num_stripes` 32768. Peak ~160 MB/s with an idle array. The only aborts/resets in the whole run came from a short SCSI timeout left over from earlier testing (spun-down disks need ~15 s to spin up); after restoring the 30 s default there were none. Disk spin-down worked throughout.
+* [x] **Full 27.3 TB parity check** (Unraid 7.2.2, finished 2026-12-25, driver 3.2 with write resend on for the last 77%): 0 disk errors. 16 damaged blocks found; all 7 damaged files had been written before write resend was switched on
 * [ ] Heavy write test (parity sync / rebuild)
 
 ## Repository layout

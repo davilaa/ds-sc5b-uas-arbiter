@@ -45,7 +45,7 @@ fi
 [[ $UPSTREAM_WEIGHT =~ ^[1-4]$ ]] || UPSTREAM_WEIGHT=2
 [[ $ARB_SLICE_MS =~ ^[0-9]+$ ]] && [ "$ARB_SLICE_MS" -ge 5 ] && [ "$ARB_SLICE_MS" -le 1000 ] || ARB_SLICE_MS=100
 [[ $MAX_SECTORS =~ ^(0|1024|2048|4096)$ ]] || MAX_SECTORS=4096
-[[ $WRITE_RESEND =~ ^([0-9]|10)$ ]] || WRITE_RESEND=0
+[[ $WRITE_RESEND =~ ^([0-9]|10)$ ]] || WRITE_RESEND=10
 [ "$MATCH" = all ] || MATCH=dssc5b
 
 loaded() { [ -d $PARAMS ]; }

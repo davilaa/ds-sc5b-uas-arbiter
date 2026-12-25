@@ -3,21 +3,23 @@
 Versions are dated (`YYYY.MM.DD[.n]`) and apply to the Unraid plugin; the driver carries its own
 `MODULE_VERSION` (shown by `modinfo uas_arb.ko` and in the plugin's status page).
 
-## 2026.12.25 — driver 3.2 (optional write resend), plugin 2026.12.25
+## 2026.12.25 — driver 3.2 (write resend), plugin 2026.12.25
 
-### Optional: resend writes that were in flight during a USB link error
+### Resend writes that were in flight during a USB link error
 
-New driver parameter `arb_resend` (plugin setting "Resend writes after a USB link error"), **off by default**.
+New driver parameter `arb_resend` (plugin setting "Resend writes after a USB link error"), **on by default**
+(up to 10 times per write; choose "Off" or set 0 to switch it off).
 When the USB controller's link error count moves while a write is in flight, the write is sent again before
 it is reported as done. See "Write resend" in the README for what it does and does not catch.
 New read-only counters `arb_resends` and `arb_resend_giveups`; the driver logs at startup whether it found
 the link error counter.
 
-With the setting off, commands are handled exactly as in 3.1.
+With it switched off, commands are handled exactly as in 3.1.
 
 Tested with an emulated disk that damages writes (20 cases, on Unraid's 6.12.54 kernel and on a kernel with
 memory and lock checking), and in use on one DS-SC5B since 2026-12-23: 935 link errors counted, 222 writes
-sent again, none reached the limit. A full parity check over data written with it switched on is still to come.
+sent again, none reached the limit. A full 27.3 TB parity check finished on 2026-12-25, with write resend on for
+the last 77% of it; the 7 damaged files it found had all been written before write resend was switched on.
 
 ### Plugin: `keep` marker for a local module build
 

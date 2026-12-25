@@ -11,7 +11,7 @@
  * commands in flight at once (module params arb_max, arb_upstream_weight, arb_slice_ms), with
  * weighted FIFO turn-taking and immediate wake-up of waiting devices. Workaround for the Sabrent DS-SC5B (2x VIA VL822 +
  * 5x ASMedia ASM235CM), whose hub cascade loses UAS data-ready notifications when 4+ bays are busy.
- * Also (3.2, off by default): resends writes that were in flight while the USB link had an error,
+ * Also (3.2, on by default): resends writes that were in flight while the USB link had an error,
  * see "write resend" below (module param arb_resend).
  * Built as module "uas_arb" / usb driver "uas_arb" so it can run beside a built-in uas.
  * See https://github.com/davilaa/ds-sc5b-uas-arbiter
@@ -321,7 +321,7 @@ static void arb_maybe_release(struct uas_dev_info *devinfo)
  * The number of resends of one write lives in scsi_cmnd.host_scribble: the SCSI layer clears that for
  * a new request but keeps it when a command is requeued (scsi_cmd_priv() is cleared on every issue).
  */
-static int arb_resend;
+static int arb_resend = 10;
 module_param(arb_resend, int, 0644);
 MODULE_PARM_DESC(arb_resend, "resend a write when the USB link had an error while it was in flight, at most this many times per write (0 = off)");
 static unsigned int arb_resend_test;
