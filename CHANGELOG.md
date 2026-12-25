@@ -18,7 +18,7 @@ With it switched off, commands are handled exactly as in 3.1.
 
 Tested with an emulated disk that damages writes (20 cases, on Unraid's 6.12.54 kernel and on a kernel with
 memory and lock checking), and in use on one DS-SC5B since 2026-12-23: 935 link errors counted, 222 writes
-sent again, none reached the limit. A full 27.3 TB parity check finished on 2026-12-25;
+sent again, none reached the limit. A full 27.3 TB parity check is done;
 the 7 damaged files it found had all been written before write resend was switched on.
 
 ### Plugin: `keep` marker for a local module build
